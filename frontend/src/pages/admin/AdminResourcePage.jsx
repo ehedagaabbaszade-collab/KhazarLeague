@@ -1,8 +1,18 @@
-import './AdminPages.css';
 import { useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { useAdminUi } from '../../components/AdminUi';
 import api, { tournamentApi } from '../../services/api';
 import { OFFICIAL_MATCH_CALENDAR } from '../../data/officialMatchCalendar';
 const API_ORIGIN=(import.meta.env.VITE_API_BASE_URL||'http://localhost:3000/api').replace(/\/api\/?$/,'');
+
+const listCache = new Map();
+const cachedList = async (key, bypass, fn) => {
+  const hit = listCache.get(key);
+  if (!bypass && hit && Date.now() - hit.t < 30000) return hit.v;
+  try { const v = await fn(); listCache.set(key, { t: Date.now(), v }); return v; } catch { return { data: [] }; }
+};
+const PAGE_SIZE = 25;
+const MATCH_STATUS = [['scheduled', 'Planlaşdırılıb'], ['completed', 'Tamamlanıb'], ['postponed', 'Təxirə salınıb']];
 
 const config = {
   teams: { title: 'Komandalar', subtitle: 'Komanda heyətləri və qrup bölgüsü', endpoint: '/teams', fields: [
@@ -23,10 +33,10 @@ const config = {
   documents: { title: 'Sənəd mərkəzi', subtitle: 'Turnir sənədləri və yüklənmiş fayllar', endpoint: '/documents', fields: [
     ['document_type','Sənəd növü','text',true], ['title','Sənəd adı','text',true], ['file','PDF/DOCX faylı','file',true]
   ], columns: [['title','Sənəd'],['document_type','Kateqoriya'],['generated_at','Tarix']] },
-  media: { title: 'Media Studio', subtitle: 'Sosial media şablonları və dizayn arxivi', endpoint: '/media-templates', fields: [
+  media: { title: 'Media şablonları', subtitle: 'Sosial media şablonları və dizayn arxivi', endpoint: '/media-templates', fields: [
     ['name','Şablon adı','text',true], ['category','Format/kateqoriya','text',true], ['width','En','number'], ['height','Hündürlük','number']
   ], columns: [['name','Şablon'],['category','Format'],['width','En'],['height','Hündürlük']] },
-  tournaments: { title: 'Turnir parametrləri', subtitle: 'Mövsüm, format və yarış parametrləri', endpoint: '/tournaments', fields: [
+  tournaments: { title: 'Turnirlər', subtitle: 'Mövsüm, format və yarış parametrləri', endpoint: '/tournaments', fields: [
     ['name','Turnirin adı','text',true], ['short_name','Qısa ad','text'], ['players_on_pitch','Meydandakı oyunçu sayı (6 və ya 11)','number'], ['substitutes_per_team','Ehtiyat oyunçu sayı','number'], ['num_groups','Qrup sayı','number'], ['teams_per_group','Qrupda komanda','number'], ['qualification_per_group','Qrupdan çıxan','number']
   ], columns: [['name','Turnir'],['status','Status'],['current_stage','Mərhələ'],['num_groups','Qruplar']] },
   seasons: { title: 'Mövsümlər', subtitle: 'Cari və arxiv mövsümlərinin idarə edilməsi', endpoint: '/seasons', fields: [
@@ -56,7 +66,12 @@ export function AdminResourcePage({ type }) {
   const [editRow,setEditRow]=useState(null);
   const [saving, setSaving] = useState(false);
   const [form, setForm] = useState({});
-  const [query, setQuery] = useState('');
+  const ui = useAdminUi();
+  const [params, setParams] = useSearchParams();
+  const [page, setPage] = useState(1);
+  const query = params.get('q') || '', fTeam = params.get('team') || '', fGroup = params.get('group') || '', fStatus = params.get('status') || '';
+  const setParam = (k, v) => { const n = new URLSearchParams(params); if (v) n.set(k, v); else n.delete(k); setParams(n, { replace: true }); setPage(1); };
+  const setQuery = v => setParam('q', v);
   const [notice, setNotice] = useState('');
   const [showSchedule,setShowSchedule]=useState(false);
   const [schedule,setSchedule]=useState({start_date:'',first_kickoff:'13:00',matches_per_day:4,interval_minutes:90});
@@ -66,9 +81,9 @@ export function AdminResourcePage({ type }) {
     try {
       const [result, ts, tournaments, gs] = await Promise.all([
         api.get(cfg.endpoint),
-        api.get('/teams').catch(() => ({data:[]})),
-        tournamentApi.getAll().catch(() => ({data:[]})),
-        api.get('/groups').catch(()=>({data:[]})),
+        cachedList('/teams', type === 'teams', () => api.get('/teams')),
+        cachedList('/tournaments', type === 'tournaments' || type === 'seasons', () => tournamentApi.getAll()),
+        cachedList('/groups', false, () => api.get('/groups')),
       ]);
       setRows(getRows(result.data));
       setTeams(getRows(ts.data));
@@ -80,7 +95,16 @@ export function AdminResourcePage({ type }) {
   };
   useEffect(() => { load(); }, [type]);
 
-  const filtered = useMemo(() => rows.filter(row => JSON.stringify(row).toLowerCase().includes(query.toLowerCase())), [rows, query]);
+  const filtered = useMemo(() => rows.filter(r => {
+    if (query && !JSON.stringify(r).toLowerCase().includes(query.toLowerCase())) return false;
+    if (fTeam && ![r.team_id, r.home_team_id, r.away_team_id].includes(fTeam)) return false;
+    if (fGroup && r.group_id !== fGroup) return false;
+    if (fStatus && (r.match_status || r.status) !== fStatus) return false;
+    return true;
+  }), [rows, query, fTeam, fGroup, fStatus]);
+  const pages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  const view = filtered.slice((Math.min(page, pages) - 1) * PAGE_SIZE, Math.min(page, pages) * PAGE_SIZE);
+  const hasFilter = !!(query || fTeam || fGroup || fStatus);
   const generateSchedule = async (e) => {
     e.preventDefault();
     try { const result=await api.post(`/tournaments/${tournament.id}/generate-schedule`,schedule); setNotice(`${result.data.updated} oyunun təqvimi yaradıldı.`); setShowSchedule(false); await load(); }
@@ -93,9 +117,7 @@ const importOfficialSchedule = async () => {
     return;
   }
 
-  if (!window.confirm(
-    'KL-010126-R1 PDF sənədinə əsasən 24 rəsmi qrup oyununun tarix və saatlarını yeniləmək istəyirsiniz? Mövcud hesablar, nəticələr və oyun statusları qorunacaq. Pley-off oyunlarına toxunulmayacaq.'
-  )) return;
+  if (!(await ui.confirm({ title: 'Rəsmi təqvimi idxal et', message: 'KL-010126-R1 PDF sənədinə əsasən 24 rəsmi qrup oyununun tarix və saatlarını yeniləmək istəyirsiniz? Mövcud hesablar, nəticələr və oyun statusları qorunacaq. Pley-off oyunlarına toxunulmayacaq.', confirmText: 'İdxal et' }))) return;
 
   setSaving(true);
   setError('');
@@ -197,6 +219,7 @@ const importOfficialSchedule = async () => {
   const openCreate = () => { setEditRow(null);setForm(type === 'matches' && tournament ? {tournament_id:tournament.id, match_status:'scheduled'} : type === 'tournaments' ? {players_on_pitch:6,substitutes_per_team:2} : {}); setShowForm(true); };
   const openEdit = row => {setEditRow(row);const values={};cfg.fields.forEach(([key])=>{values[key]=row[key]??(type==='tournaments'&&key==='players_on_pitch'?6:type==='tournaments'&&key==='substitutes_per_team'?2:'');});setForm(values);setShowForm(true);};
   const submit = async (e) => {
+    listCache.clear();
     e.preventDefault(); setSaving(true); setError('');
     try {
       const payload = {...form};
@@ -254,12 +277,18 @@ const importOfficialSchedule = async () => {
     </div>
     {notice && <div className="notice success">{notice}<button onClick={()=>setNotice('')}>Bağla</button></div>}
     {error && <div className="notice error">{error}</div>}
-    <div className="toolbar"><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Axtarış..." /><span>{filtered.length} qeyd</span></div>
+    <div className="toolbar">
+      <input type="search" value={query} onChange={e=>setQuery(e.target.value)} placeholder="Axtarış (ad, nömrə, komanda...)" aria-label="Axtarış" />
+      {['players','matches'].includes(type) && <select value={fTeam} onChange={e=>setParam('team',e.target.value)} aria-label="Komanda filtri"><option value="">Bütün komandalar</option>{teams.map(t=><option key={t.id} value={t.id}>{t.name}</option>)}</select>}
+      {['teams','matches'].includes(type) && <select value={fGroup} onChange={e=>setParam('group',e.target.value)} aria-label="Qrup filtri"><option value="">Bütün qruplar</option>{groups.map(g=><option key={g.id} value={g.id}>Qrup {g.name}</option>)}</select>}
+      {type==='matches' && <select value={fStatus} onChange={e=>setParam('status',e.target.value)} aria-label="Status filtri"><option value="">Bütün statuslar</option>{MATCH_STATUS.map(([v,l])=><option key={v} value={v}>{l}</option>)}</select>}
+      {hasFilter && <button type="button" className="btn btn-small" onClick={()=>{setParams({},{replace:true});setPage(1);}}>Filtrləri təmizlə</button>}
+      <span>{filtered.length}{filtered.length!==rows.length?` / ${rows.length}`:''} qeyd</span></div>
     {loading ? <div className="loading-panel">Məlumatlar yüklənir...</div> :
-      filtered.length === 0 ? <div className="empty-state"><div className="empty-icon">◫</div><h3>Hələ məlumat yoxdur</h3><p>Bu bölməyə ilk məlumatı əlavə edə bilərsiniz. Mövcud olmayan məlumatlar avtomatik yaradılmır.</p><button className="btn btn-primary" onClick={openCreate}>İlk qeydi əlavə et</button></div> :
+      filtered.length === 0 ? (hasFilter ? <div className="empty-state"><h3>Nəticə tapılmadı</h3><p>Axtarış və ya filtrləri dəyişin.</p><button className="btn btn-outline" onClick={()=>{setParams({},{replace:true});setPage(1);}}>Filtrləri təmizlə</button></div> : <div className="empty-state"><h3>Hələ məlumat yoxdur</h3><p>Bu bölməyə ilk məlumatı əlavə edə bilərsiniz.</p><button className="btn btn-primary" onClick={openCreate}>İlk qeydi əlavə et</button></div>) :
       <div className="panel table-panel"><div className="table-responsive"><table className="data-table dark-table"><thead><tr>{cfg.columns.map(([key,title])=><th key={key}>{title}</th>)}{type==='matches'&&<><th>Hesab</th><th>Tarix / saat / stadion</th></>}{type==='announcements'&&<th>Əməliyyat</th>}{['teams','players','matches','tournaments','seasons','sponsors','media'].includes(type)&&<th>Redaktə</th>}</tr></thead><tbody>
-        {filtered.map((row,i)=><tr key={row.id || i}>{cfg.columns.map(([key])=><td key={key}>{type==='documents'&&key==='file_path'&&row[key]?<button className="btn btn-small" onClick={()=>downloadDocument(row)}>Endir ↗</button>:type==='teams'&&key==='logo_path'&&row[key]?<img className="table-team-logo" src={`${API_ORIGIN}${row[key]}`} alt="Komanda loqosu"/>:(['home_team_id','away_team_id','team_id'].includes(key)&&teams.find(t=>t.id===row[key])?teams.find(t=>t.id===row[key]).name:key==='group_id'&&String(row[key]).startsWith('khazar-group-')?String(row[key]).replace('khazar-group-','').toUpperCase():labelValue(row[key]))}</td>)}{type==='announcements'&&<td>{row.is_published? <span className="status-pill">Dərc edilib</span>:<button className="btn btn-small" onClick={()=>publishAnnouncement(row)}>Dərc et</button>}</td>}{type==='matches'&&<><td><div className="score-editor"><input aria-label="Ev sahibi hesabı" type="number" min="0" defaultValue={row.home_score ?? ''} id={`h-${row.id}`} /><b>:</b><input aria-label="Qonaq hesabı" type="number" min="0" defaultValue={row.away_score ?? ''} id={`a-${row.id}`} /><button className="btn btn-small" onClick={()=>{const h=document.getElementById(`h-${row.id}`).value;const a=document.getElementById(`a-${row.id}`).value;if(h===''||a===''){setError('Hər iki hesabı daxil edin.');return;}updateMatch(row,{home_score:Number(h),away_score:Number(a),match_status:'completed'});}}>Təsdiqlə</button></div></td><td><div className="schedule-editor"><input aria-label="Oyun tarixi" type="date" defaultValue={row.match_date||''} id={`d-${row.id}`}/><input aria-label="Oyun saatı" type="time" defaultValue={row.kickoff_time||''} id={`t-${row.id}`}/><input aria-label="Stadion" placeholder="Stadion" defaultValue={row.venue||''} id={`v-${row.id}`}/><button className="btn btn-small" onClick={()=>updateMatch(row,{match_date:document.getElementById(`d-${row.id}`).value||null,kickoff_time:document.getElementById(`t-${row.id}`).value||null,venue:document.getElementById(`v-${row.id}`).value||null})}>Yadda saxla</button></div></td></>}{['teams','players','matches','tournaments','seasons','sponsors','media'].includes(type)&&<td><button className="btn btn-small" onClick={()=>openEdit(row)} disabled={type==='matches'&&row.result_locked}>Redaktə</button></td>}{type==='players'&&<td><label className="btn btn-small">Şəkil yüklə<input type="file" hidden accept="image/jpeg,image/png,image/webp" onChange={e=>uploadPlayerPhoto(row,e.target.files?.[0])}/></label></td>}</tr>)}
-      </tbody></table></div></div>
+        {view.map((row,i)=><tr key={row.id || i}>{cfg.columns.map(([key])=><td key={key}>{type==='documents'&&key==='file_path'&&row[key]?<button className="btn btn-small" onClick={()=>downloadDocument(row)}>Endir ↗</button>:type==='teams'&&key==='logo_path'&&row[key]?<img className="table-team-logo" src={`${API_ORIGIN}${row[key]}`} alt="Komanda loqosu"/>:(['home_team_id','away_team_id','team_id'].includes(key)&&teams.find(t=>t.id===row[key])?teams.find(t=>t.id===row[key]).name:key==='group_id'&&groups.find(g=>g.id===row[key])?('Qrup '+groups.find(g=>g.id===row[key]).name):key==='group_id'&&String(row[key]).startsWith('khazar-group-')?String(row[key]).replace('khazar-group-','').toUpperCase():labelValue(row[key]))}</td>)}{type==='announcements'&&<td>{row.is_published? <span className="status-pill">Dərc edilib</span>:<button className="btn btn-small" onClick={()=>publishAnnouncement(row)}>Dərc et</button>}</td>}{type==='matches'&&<><td><div className="score-editor"><input aria-label="Ev sahibi hesabı" type="number" min="0" defaultValue={row.home_score ?? ''} id={`h-${row.id}`} /><b>:</b><input aria-label="Qonaq hesabı" type="number" min="0" defaultValue={row.away_score ?? ''} id={`a-${row.id}`} /><button className="btn btn-small" onClick={()=>{const h=document.getElementById(`h-${row.id}`).value;const a=document.getElementById(`a-${row.id}`).value;if(h===''||a===''){setError('Hər iki hesabı daxil edin.');return;}updateMatch(row,{home_score:Number(h),away_score:Number(a),match_status:'completed'});}}>Təsdiqlə</button></div></td><td><div className="schedule-editor"><input aria-label="Oyun tarixi" type="date" defaultValue={row.match_date||''} id={`d-${row.id}`}/><input aria-label="Oyun saatı" type="time" defaultValue={row.kickoff_time||''} id={`t-${row.id}`}/><input aria-label="Stadion" placeholder="Stadion" defaultValue={row.venue||''} id={`v-${row.id}`}/><button className="btn btn-small" onClick={()=>updateMatch(row,{match_date:document.getElementById(`d-${row.id}`).value||null,kickoff_time:document.getElementById(`t-${row.id}`).value||null,venue:document.getElementById(`v-${row.id}`).value||null})}>Yadda saxla</button></div></td></>}{['teams','players','matches','tournaments','seasons','sponsors','media'].includes(type)&&<td><button className="btn btn-small" onClick={()=>openEdit(row)} disabled={type==='matches'&&row.result_locked}>Redaktə</button></td>}{type==='players'&&<td><label className="btn btn-small">Şəkil yüklə<input type="file" hidden accept="image/jpeg,image/png,image/webp" onChange={e=>uploadPlayerPhoto(row,e.target.files?.[0])}/></label></td>}</tr>)}
+      </tbody></table></div>{pages>1&&<div className="pager"><button type="button" className="btn btn-small" disabled={page<=1} onClick={()=>setPage(p=>Math.max(1,p-1))}>Əvvəlki</button><span>Səhifə {Math.min(page,pages)} / {pages}</span><button type="button" className="btn btn-small" disabled={page>=pages} onClick={()=>setPage(p=>Math.min(pages,p+1))}>Növbəti</button></div>}</div>
     }
     {showSchedule && <div className="modal-backdrop"><form className="modal-card" onSubmit={generateSchedule}><div className="modal-head"><div><span className="eyebrow">AVTOMATİK PLANLAŞDIRMA</span><h2>Həftəsonu təqvimi</h2></div><button type="button" className="icon-button" onClick={()=>setShowSchedule(false)}>×</button></div>
       <label className="field">Başlanğıc şənbə/bazar tarixi<input type="date" required value={schedule.start_date} onChange={e=>setSchedule({...schedule,start_date:e.target.value})}/></label>
@@ -272,7 +301,7 @@ const importOfficialSchedule = async () => {
       {cfg.fields.map(([key,label,inputType,required])=><label className="field" key={key}>{label}
         {inputType==='textarea' ? <textarea required={!!required} value={form[key]||''} onChange={e=>setForm({...form,[key]:e.target.value})}/> :
         inputType==='file' ? <input required={!!required} type="file" accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" onChange={e=>setForm({...form,[key]:e.target.files?.[0]||null})}/> :
-        key==='players_on_pitch' ? <select required value={form[key]??6} onChange={e=>setForm({...form,[key]:Number(e.target.value)})}><option value={6}>6 n?f?r</option><option value={11}>11 n?f?r</option></select> :
+        key==='players_on_pitch' ? <select required value={form[key]??6} onChange={e=>setForm({...form,[key]:Number(e.target.value)})}><option value={6}>6 nəfər</option><option value={11}>11 nəfər</option></select> :
         inputType==='position' ? <select value={form[key]||''} onChange={e=>setForm({...form,[key]:e.target.value})}><option value="">Təsdiq gözləyir</option>{['GK','DF','MF','FW','CB','RB','LB','RWB','LWB','CDM','CM','CAM','RM','LM','RW','LW','CF','ST'].map(code=><option key={code} value={code}>{code}</option>)}</select> :
         ['team_id','home_team_id','away_team_id'].includes(key) ? <select required={!!required} value={form[key]||''} onChange={e=>setForm({...form,[key]:e.target.value})}><option value="">Komanda seçin</option>{teams.map(t=><option key={t.id} value={t.id}>{t.name}</option>)}</select> :
         key==='group_id' ? <select required={!!required} value={form[key]||''} onChange={e=>setForm({...form,[key]:e.target.value})}><option value="">Qrup seçin</option>{groups.map(g=><option key={g.id} value={g.id}>Qrup {g.name}</option>)}</select> :

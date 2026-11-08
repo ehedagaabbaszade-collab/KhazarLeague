@@ -1,4 +1,3 @@
-import './AdminPages.css';
 import { useEffect, useRef, useState } from 'react';
 import api, { tournamentApi } from '../../services/api';
 const API_ORIGIN=(import.meta.env.VITE_API_BASE_URL||'http://localhost:3000/api').replace(/\/api\/?$/,'');

@@ -1409,6 +1409,81 @@ app.post('/api/matches/:matchId/lineups/:teamId/approve', (req, res) => {
     res.json({ message: 'Matç heyəti təsdiqləndi və dərc edildi', lineup: row });
 });
 
+// ---------------------------------------------------------------------------
+// VS match presentation: built only from approved match lineups.
+// Admin preview and the public view share the same payload builder.
+// ---------------------------------------------------------------------------
+function vsTeamBlock(match, teamId) {
+    const team = db.findById('teams', teamId) || {};
+    const versions = db.db.match_lineup_versions || [];
+    const approved = latestVersion(versions, v => v.match_id === match.id && v.team_id === teamId && v.status === 'approved');
+    const pending = latestVersion(versions, v => v.match_id === match.id && v.team_id === teamId && v.status === 'pending');
+    const rows = (db.db.match_lineups || []).filter(r => r.match_id === match.id && r.team_id === teamId);
+    const mapRow = r => {
+        const p = db.findById('players', r.player_id) || {};
+        return { id: p.id || r.player_id, name: p.full_name || null, number: p.jersey_number ?? r.jersey_number ?? null, position: p.position_label_az || p.position || r.position || null, position_code: p.position_code || null, photo_path: p.photo_path || null, x: r.x ?? null, y: r.y ?? null };
+    };
+    return {
+        id: team.id || teamId, name: team.name || null, short_name: team.short_name || null, logo_path: team.logo_path || null,
+        formation: approved?.formation || rows[0]?.formation || null,
+        ready: !!approved && rows.length > 0,
+        has_pending: !!pending && (!approved || Number(pending.version) > Number(approved.version)),
+        starters: rows.filter(r => r.is_starter).map(mapRow),
+        bench: rows.filter(r => !r.is_starter).map(mapRow)
+    };
+}
+function buildVsPayload(match) {
+    const tournament = db.findById('tournaments', match.tournament_id) || {};
+    const home = vsTeamBlock(match, match.home_team_id), away = vsTeamBlock(match, match.away_team_id);
+    const done = match.match_status === 'completed' && match.home_score != null && match.away_score != null;
+    return {
+        match: { id: match.id, tournament_name: tournament.name || null, group_name: match.group_name || null, round_name: match.round_name || null, match_date: match.match_date || null, kickoff_time: match.kickoff_time || null, venue: match.venue || null, match_status: match.match_status || 'scheduled', home_score: done ? match.home_score : null, away_score: done ? match.away_score : null },
+        teams: { home, away },
+        ready: home.ready && away.ready,
+        published: !!match.vs_published,
+        published_at: match.vs_published_at || null
+    };
+}
+app.get('/api/admin/vs-overview', (req, res) => {
+    res.json((db.db.matches || []).map(m => {
+        const h = vsTeamBlock(m, m.home_team_id), a = vsTeamBlock(m, m.away_team_id);
+        return { match_id: m.id, home_ready: h.ready, away_ready: a.ready, home_pending: h.has_pending, away_pending: a.has_pending, published: !!m.vs_published, published_at: m.vs_published_at || null };
+    }));
+});
+app.get('/api/matches/:matchId/vs', (req, res) => {
+    const match = db.findById('matches', req.params.matchId);
+    if (!match) return res.status(404).json({ error: 'Matç tapılmadı' });
+    res.json(buildVsPayload(match));
+});
+app.put('/api/matches/:matchId/vs', (req, res) => {
+    if (!canManageLineups(req.currentUser)) return res.status(403).json({ error: 'Yalnız Super Admin VS təqdimatını idarə edə bilər' });
+    const match = db.findById('matches', req.params.matchId);
+    if (!match) return res.status(404).json({ error: 'Matç tapılmadı' });
+    const publish = !!(req.body && req.body.published);
+    if (publish) {
+        const payload = buildVsPayload(match);
+        if (!payload.ready) {
+            const missing = ['home', 'away'].filter(k => !payload.teams[k].ready).map(k => payload.teams[k].name || k);
+            return res.status(400).json({ error: `Yayım üçün hər iki komandanın matç heyəti təsdiqlənməlidir. Çatışmayan: ${missing.join(', ')}` });
+        }
+        match.vs_published = 1; match.vs_published_at = new Date().toISOString(); match.vs_published_by = req.currentUser.id;
+    } else {
+        match.vs_published = 0;
+    }
+    match.updated_at = new Date().toISOString();
+    db.dirty = true; db.save();
+    db.table('audit_logs').insert({ user_id: req.currentUser.id, action: publish ? 'match.vs.published' : 'match.vs.unpublished', resource_type: 'match', resource_id: match.id, details: JSON.stringify({ published: publish }), created_at: new Date().toISOString() });
+    db.save();
+    res.json(buildVsPayload(match));
+});
+app.get('/api/public/match/:matchId/vs', (req, res) => {
+    const match = db.findById('matches', req.params.matchId);
+    if (!match || !match.vs_published) return res.status(404).json({ error: 'VS təqdimatı yayımlanmayıb' });
+    const payload = buildVsPayload(match);
+    if (!payload.ready) return res.status(404).json({ error: 'VS təqdimatı yayımlanmayıb' });
+    res.json(payload);
+});
+
 // Matches - Full CRUD
 app.get('/api/matches', (req, res) => {
     res.json(db.db.matches || []);
@@ -1575,6 +1650,34 @@ app.get('/api/users',(req,res)=>{
     if(req.currentUser?.role!=='super_admin')return res.status(403).json({error:'Yalnız Super Admin'});
     res.json((db.db.users||[]).map(({password_hash,...u})=>u));
 });
+// Admin: one aggregated "needs attention" summary (read-only; super_admin via the global /api guard).
+app.get('/api/admin/attention', (req, res) => {
+    const teams = db.db.teams || [], players = db.db.players || [], matches = db.db.matches || [], versions = db.db.team_lineup_versions || [];
+    const nameOf = id => teams.find(t => t.id === id)?.name || id;
+    const today = new Date().toISOString().slice(0, 10);
+    const latest = (teamId, status) => latestVersion(versions, v => v.team_id === teamId && v.status === status);
+    const pending_lineups = [], teams_without_lineup = [], small_rosters = [], lineup_status = [];
+    teams.forEach(t => {
+        const approved = latest(t.id, 'approved'), pending = latest(t.id, 'pending');
+        lineup_status.push({ team_id: t.id, team_name: t.name, approved_version: approved?.version || null, approved_at: approved?.approved_at || null, formation: approved?.formation || null, pending_version: pending && (!approved || Number(pending.version) > Number(approved.version)) ? pending.version : null });
+        if (!approved) teams_without_lineup.push({ team_id: t.id, team_name: t.name });
+        if (pending && (!approved || Number(pending.version) > Number(approved.version))) pending_lineups.push({ team_id: t.id, team_name: t.name, version_id: pending.id, version: pending.version, submitted_at: pending.submitted_at || null });
+        const size = players.filter(p => p.team_id === t.id).length;
+        if (size < 6) small_rosters.push({ team_id: t.id, team_name: t.name, players: size });
+    });
+    const unscheduled = matches.filter(m => !m.match_date && m.match_status !== 'completed');
+    const overdue = matches.filter(m => m.match_date && String(m.match_date).slice(0, 10) < today && m.match_status !== 'completed');
+    const unapproved = matches.filter(m => m.match_status === 'completed' && !m.result_approved);
+    const brief = m => ({ id: m.id, home: nameOf(m.home_team_id), away: nameOf(m.away_team_id), group_name: m.group_name || null, match_date: m.match_date || null });
+    res.json({
+        pending_lineups, teams_without_lineup, small_rosters, lineup_status,
+        unscheduled_matches: { count: unscheduled.length },
+        overdue_matches: { count: overdue.length, items: overdue.slice(0, 5).map(brief) },
+        unapproved_results: { count: unapproved.length, items: unapproved.slice(0, 5).map(brief) },
+        positions_pending: players.filter(p => p.position_status === 'needs_admin_review').length
+    });
+});
+
 app.get('/api/audit-logs',(req,res)=>{
     if(req.currentUser?.role!=='super_admin')return res.status(403).json({error:'Audit jurnalına baxmaq üçün Super Admin icazəsi lazımdır'});
     const page=Math.max(1,Number.parseInt(req.query.page,10)||1),limit=Math.min(100,Math.max(1,Number.parseInt(req.query.limit,10)||25));
@@ -1769,7 +1872,7 @@ app.get('/api/public/overview', (req, res) => {
         id:t.id, name:t.name, short_name:t.short_name, group_id:t.group_id, logo_path:t.logo_path
     }));
     const groups = (db.db.groups || []).filter(g => g.tournament_id === tournament.id);
-    const matches = (db.db.matches || []).filter(m => m.tournament_id === tournament.id);
+    const matches = (db.db.matches || []).filter(m => m.tournament_id === tournament.id).map(({ vs_published_by, ...m }) => m);
     const announcements = (db.db.announcements || []).filter(a => a.is_published === 1);
     const players = (db.db.players || []).map(p => ({
         id:p.id, first_name:p.first_name, last_name:p.last_name, full_name:p.full_name,
@@ -1840,7 +1943,7 @@ app.get('/api/public/match/:matchId', (req, res) => {
     });
     const home = db.findById('teams', match.home_team_id), away = db.findById('teams', match.away_team_id);
     const mvpPlayer=match.mvp_player_id?db.findById('players',match.mvp_player_id):null;
-    res.json({ match, teams: { home: home && { id: home.id, name: home.name, logo_path: home.logo_path }, away: away && { id: away.id, name: away.name, logo_path: away.logo_path } }, events, lineups, report: match.match_report || null, mvp: mvpPlayer?{id:mvpPlayer.id,full_name:mvpPlayer.full_name,team_id:mvpPlayer.team_id,jersey_number:mvpPlayer.jersey_number}:null });
+    res.json({ match: (({ vs_published_by, ...m }) => m)(match), teams: { home: home && { id: home.id, name: home.name, logo_path: home.logo_path }, away: away && { id: away.id, name: away.name, logo_path: away.logo_path } }, events, lineups, report: match.match_report || null, mvp: mvpPlayer?{id:mvpPlayer.id,full_name:mvpPlayer.full_name,team_id:mvpPlayer.team_id,jersey_number:mvpPlayer.jersey_number}:null });
 });
 
 app.get('/api/public/statistics', (req, res) => {

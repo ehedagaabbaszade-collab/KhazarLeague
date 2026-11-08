@@ -6,9 +6,9 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 
-const DATA_DIR = path.join(__dirname, '..', 'data');
+const DATA_DIR = process.env.KL_DATA_DIR || path.join(__dirname, '..', 'data');
 const DB_FILE = path.join(DATA_DIR, 'khazar_league.json');
-const BACKUP_DIR = path.join(__dirname, '..', 'backups');
+const BACKUP_DIR = process.env.KL_DATA_DIR ? path.join(process.env.KL_DATA_DIR, 'backups') : path.join(__dirname, '..', 'backups');
 
 function generateId() {
     return crypto.randomUUID();

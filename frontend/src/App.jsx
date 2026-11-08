@@ -1,4 +1,4 @@
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { LoginPage } from './pages/auth/LoginPage';
 import { DashboardPage } from './pages/admin/DashboardPage';
@@ -11,13 +11,12 @@ import { StatisticsPage } from './pages/StatisticsPage';
 import { AuditLogsPage } from './pages/admin/AuditLogsPage';
 import { PlayerPositionImportPage } from './pages/admin/PlayerPositionImportPage';
 import { TeamLineupAdminPage } from './pages/admin/TeamLineupAdminPage';
+import { MatchVsAdminPage } from './pages/admin/MatchVsAdminPage';
 import { AdminLayout } from './components/layout/AdminLayout';
-import { PublicHome } from './pages/PortalPages';
-import './index.css';
-import './App.css';
-import './components/layout/Layout.css';
-import './pages/auth/LoginPage.css';
-import './khazar-design.css';
+import { PublicHome, TeamsDirectory, PlayersDirectory, MatchCenter, PublicStandingsPage, MatchVsPage } from './pages/PublicPages';
+import './styles/v2.css';
+import './styles/admin-extra.css';
+import './styles/vs.css';
 import PwaControls from './components/PwaControls';
 
 function ProtectedRoute({ children, allowedRoles }) {
@@ -31,6 +30,11 @@ function ProtectedRoute({ children, allowedRoles }) {
 function AppRoutes() {
   return <Routes>
     <Route path="/" element={<PublicHome />} />
+    <Route path="/teams" element={<TeamsDirectory />} />
+    <Route path="/players" element={<PlayersDirectory />} />
+    <Route path="/matches" element={<MatchCenter />} />
+    <Route path="/matches/:matchId/vs" element={<MatchVsPage />} />
+    <Route path="/standings" element={<PublicStandingsPage />} />
     <Route path="/login" element={<LoginPage />} />
     <Route path="/teams/:teamId" element={<TeamProfilePage />} />
     <Route path="/players/:playerId" element={<PlayerProfilePage />} />
@@ -48,6 +52,7 @@ function AppRoutes() {
       <Route path="/admin/matches" element={<AdminResourcePage type="matches" />} />
       <Route path="/admin/lineups" element={<LineupBuilderPage />} />
       <Route path="/admin/team-lineups" element={<TeamLineupAdminPage />} />
+      <Route path="/admin/match-vs" element={<MatchVsAdminPage />} />
       <Route path="/admin/standings" element={<StandingsPage />} />
       <Route path="/admin/knockout" element={<KnockoutPage />} />
       <Route path="/admin/awards" element={<AdminResourcePage type="awards" />} />
@@ -62,6 +67,8 @@ function AppRoutes() {
   </Routes>;
 }
 
+function PwaGate() { const { pathname } = useLocation(); return /^\/(admin|login)/.test(pathname) ? null : <PwaControls />; }
+
 export default function App() {
-  return <AuthProvider><BrowserRouter><AppRoutes /><PwaControls /></BrowserRouter></AuthProvider>;
+  return <AuthProvider><BrowserRouter><AppRoutes /><PwaGate /></BrowserRouter></AuthProvider>;
 }

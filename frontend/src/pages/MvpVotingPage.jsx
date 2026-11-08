@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import api, { publicApi } from '../services/api';
 import { useAuth } from '../context/AuthContext';
-import './MvpVotingPage.css';
 
 const localDate=(date)=>{const d=new Date(date);return Number.isNaN(d.getTime())?'Vaxt təyin edilməyib':new Intl.DateTimeFormat('az-AZ',{dateStyle:'medium',timeStyle:'short'}).format(d)};
 export function MvpVotingPage(){

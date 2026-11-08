@@ -1,4 +1,3 @@
-import './AdminPages.css';
 import { useEffect, useState } from 'react';
 import api, { tournamentApi } from '../../services/api';
 const defaults={max_teams:'16',max_players_per_team:'8',match_duration_minutes:'60',match_days:'saturday,sunday',first_kickoff:'13:00',matches_per_day:'4',match_interval_minutes:'90',registration_mode:'free',registration_fee:'0',payment_enabled:'false',default_stadium:'',default_language:'az'};

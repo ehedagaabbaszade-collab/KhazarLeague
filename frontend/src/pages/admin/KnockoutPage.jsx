@@ -1,4 +1,3 @@
-import './AdminPages.css';
 import { useEffect, useState } from 'react';
 import api, { tournamentApi } from '../../services/api';
 export function KnockoutPage(){

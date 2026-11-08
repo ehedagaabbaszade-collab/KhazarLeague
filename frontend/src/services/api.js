@@ -166,6 +166,7 @@ export const publicApi = {
   getApprovedLineup: (teamId) => api.get(`/teams/${teamId}/approved-lineup`),
   getPlayer: (playerId) => api.get(`/public/player/${playerId}`),
   getMatch: (matchId) => api.get(`/public/match/${matchId}`),
+  getMatchVs: (matchId) => api.get(`/public/match/${matchId}/vs`),
   getVotingSessions: () => api.get('/public/voting', { withCredentials: true }),
   getVotingSession: (id) => api.get(`/public/voting/${id}`),
   castMvpVote: (id, player_id) => api.post(`/public/voting/${id}/votes`, { player_id }, { withCredentials: true }),

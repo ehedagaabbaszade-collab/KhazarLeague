@@ -1,6 +1,5 @@
 import { useState } from 'react';
 import { playerPositionImportApi } from '../../services/api';
-import './AdminPages.css';
 
 export function PlayerPositionImportPage() {
   const [file, setFile] = useState(null);

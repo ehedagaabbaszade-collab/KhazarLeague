@@ -5,9 +5,10 @@
   "lang": "az",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#071d35",
-  "theme_color": "#071d35",
+  "background_color": "#06111D",
+  "theme_color": "#06111D",
   "icons": [
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
     {
       "src": "/khazar-league-logo.jpg",
       "sizes": "any",
