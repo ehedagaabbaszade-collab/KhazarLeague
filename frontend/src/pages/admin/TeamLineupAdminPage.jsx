@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import api from '../../services/api';
 import Pitch3D from '../../components/Pitch3D';
+import { fmtDateTime } from '../../lib/dates';
 import Icon from '../../components/Icons';
 import { useAdminUi } from '../../components/AdminUi';
 
@@ -14,7 +15,7 @@ const POINTS = {
   '1-1-3-1': [[50, 88], [50, 67], [18, 42], [50, 42], [82, 42], [50, 15]],
 };
 const STATUS = { approved: 'Təsdiqlənib', pending: 'Gözləyir', rejected: 'Ləğv edilib' };
-const fmt = v => (v ? new Date(v).toLocaleString('az-AZ', { dateStyle: 'short', timeStyle: 'short' }) : '—');
+const fmt = fmtDateTime;
 
 export function TeamLineupAdminPage() {
   const ui = useAdminUi();

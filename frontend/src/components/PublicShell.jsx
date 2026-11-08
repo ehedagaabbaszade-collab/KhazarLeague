@@ -5,12 +5,7 @@ import Icon from './Icons';
 export const API_ORIGIN = (import.meta.env.VITE_API_BASE_URL || (import.meta.env.DEV ? 'http://localhost:3000/api' : '/api')).replace(/\/api\/?$/, '');
 export const LOGO = '/khazar-league-logo.jpg';
 export const isDone = m => ['completed', 'finished', 'played'].includes(String(m?.match_status || m?.status || '').toLowerCase());
-export const fmtDate = v => {
-  if (!v) return null; const raw = String(v); const m = raw.match(/^(\d{4})-(\d{2})-(\d{2})/);
-  const d = m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : new Date(v); if (Number.isNaN(d.getTime())) return raw;
-  return new Intl.DateTimeFormat('az-AZ', { day: '2-digit', month: 'short' }).format(d);
-};
-export const fmtTime = v => { const m = String(v || '').match(/^(\d{1,2}):(\d{2})/); return m ? `${m[1].padStart(2, '0')}:${m[2]}` : ''; };
+export { fmtDate, fmtTime, fmtDateTime } from '../lib/dates';
 
 export function TeamMark({ team, size = 40, className = '' }) {
   const style = { width: size, height: size };

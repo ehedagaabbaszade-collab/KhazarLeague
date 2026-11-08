@@ -1,3 +1,4 @@
+import { fmtDateTime } from '../../lib/dates';
 import { useEffect, useRef, useState } from 'react';
 import api, { tournamentApi } from '../../services/api';
 const API_ORIGIN=(import.meta.env.VITE_API_BASE_URL||'http://localhost:3000/api').replace(/\/api\/?$/,'');
@@ -60,7 +61,7 @@ export function MediaStudioPage(){
  <label className="field">Vurğu rəngi<input type="color" value={accent} onChange={e=>setAccent(e.target.value)}/></label>
  <p className="field-hint">Loqoların orijinal faylları saxlanılır; bu ilkin redaktorda mətn, format və vurğu rəngi dəyişdirilir.</p></div>
  <div className="panel media-preview"><div className="panel-heading"><h2>Canlı önizləmə</h2><span className="status-pill">Canlı</span></div><div className="canvas-frame"><canvas ref={canvasRef}/></div></div></div>
- <div className="panel"><div className="panel-heading"><h2>Dizayn arxivi</h2><span>{archive.length} fayl</span></div>{archive.length===0?<p className="muted-note">Hələ ixrac edilmiş dizayn yoxdur.</p>:<div className="archive-grid">{archive.map(item=><a className="archive-item" key={item.id} href={`${API_ORIGIN}${item.output_path}`} target="_blank" rel="noreferrer"><span>PNG / MEDIA</span><b>{JSON.parse(item.custom_data||'{}').title||'Khazar League dizaynı'}</b><small>{new Date(item.generated_at).toLocaleString('az-AZ')}</small><em>Faylı aç ↗</em></a>)}</div>}</div>
+ <div className="panel"><div className="panel-heading"><h2>Dizayn arxivi</h2><span>{archive.length} fayl</span></div>{archive.length===0?<p className="muted-note">Hələ ixrac edilmiş dizayn yoxdur.</p>:<div className="archive-grid">{archive.map(item=><a className="archive-item" key={item.id} href={`${API_ORIGIN}${item.output_path}`} target="_blank" rel="noreferrer"><span>PNG / MEDIA</span><b>{JSON.parse(item.custom_data||'{}').title||'Khazar League dizaynı'}</b><small>{fmtDateTime(item.generated_at)}</small><em>Faylı aç ↗</em></a>)}</div>}</div>
  </section>;
 }
 function wrapText(ctx,text,x,y,maxWidth,lineHeight){const words=text.split(' ');let line='';for(let i=0;i<words.length;i++){const test=line+words[i]+' ';if(ctx.measureText(test).width>maxWidth&&i>0){ctx.fillText(line,x,y);line=words[i]+' ';y+=lineHeight;}else line=test;}ctx.fillText(line,x,y);}

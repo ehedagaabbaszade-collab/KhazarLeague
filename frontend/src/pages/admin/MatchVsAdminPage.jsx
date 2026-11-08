@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import api from '../../services/api';
+import { fmtDateTime } from '../../lib/dates';
 import Icon from '../../components/Icons';
 import { useAdminUi } from '../../components/AdminUi';
 import { VsPresentation } from '../../components/VsPresentation';
 
-const fmt = v => (v ? new Date(v).toLocaleString('az-AZ', { dateStyle: 'short', timeStyle: 'short' }) : '—');
+const fmt = fmtDateTime;
 
 function Ready({ ok, pending }) {
   if (ok) return <span className="badge badge-ok">Təsdiqlənib</span>;
